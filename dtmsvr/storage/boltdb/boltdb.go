@@ -30,17 +30,29 @@ type Store struct {
 // NewStore will return the boltdb implement
 // TODO: change to options
 func NewStore(dataExpire int64, retryInterval int64) *Store {
+	s, err := NewStoreWithPath("./dtm.bolt", dataExpire, retryInterval)
+	dtmimp.E2P(err)
+	return s
+}
+
+// NewStoreWithPath opens a boltdb store at an explicit path.  It is primarily
+// useful for tests that need their database under t.TempDir().
+func NewStoreWithPath(path string, dataExpire int64, retryInterval int64) (*Store, error) {
 	s := &Store{
 		dataExpire:    dataExpire,
 		retryInterval: retryInterval,
 	}
 
-	db, err := bolt.Open("./dtm.bolt", 0666, &bolt.Options{Timeout: 1 * time.Second})
-	dtmimp.E2P(err)
+	db, err := bolt.Open(path, 0666, &bolt.Options{Timeout: 1 * time.Second})
+	if err != nil {
+		return nil, err
+	}
 
 	// NOTE: we must ensure all buckets is exists before we use it
 	err = initializeBuckets(db)
-	dtmimp.E2P(err)
+	if err != nil {
+		return nil, err
+	}
 
 	// TODO:
 	//   1. refactor this code
@@ -49,10 +61,26 @@ func NewStore(dataExpire int64, retryInterval int64) *Store {
 		time.Duration(dataExpire)*time.Second,
 		db,
 	)
-	dtmimp.E2P(err)
+	if err != nil {
+		return nil, err
+	}
 
 	s.boltDb = db
-	return s
+	return s, nil
+}
+
+// Close releases the underlying boltdb file.
+func (s *Store) Close() error {
+	if s == nil || s.boltDb == nil {
+		return nil
+	}
+	return s.boltDb.Close()
+}
+
+// View runs a read-only boltdb transaction.  It is useful in tests that need to
+// inspect buckets without opening the database file a second time.
+func (s *Store) View(fn func(*bolt.Tx) error) error {
+	return s.boltDb.View(fn)
 }
 
 func initializeBuckets(db *bolt.DB) error {

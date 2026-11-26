@@ -42,8 +42,28 @@ var storeFactorys = map[string]StorageFactory{
 	"sqlserver": sqlFac,
 }
 
+var storeOverride storage.Store
+
+// SetStoreForTest overrides the process-wide store.  Pass nil to restore
+// config-based singleton lookup.  It is intended for tests and embedders that
+// construct a store directly.
+func SetStoreForTest(s storage.Store) {
+	storeOverride = s
+}
+
+// SwapStoreForTest replaces the override and returns the previous value.  Test
+// helpers can restore nested or pre-existing overrides during cleanup.
+func SwapStoreForTest(s storage.Store) storage.Store {
+	old := storeOverride
+	storeOverride = s
+	return old
+}
+
 // GetStore returns storage.Store
 func GetStore() storage.Store {
+	if storeOverride != nil {
+		return storeOverride
+	}
 	return storeFactorys[conf.Store.Driver].GetStorage()
 }
 

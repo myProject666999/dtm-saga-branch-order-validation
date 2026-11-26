@@ -25,6 +25,11 @@ func svcSubmit(t *TransGlobal) interface{} {
 		t.changeStatus(t.ReqExtra["status"], withRollbackReason(t.ReqExtra["rollback_reason"]), withResult(t.ReqExtra["result"]))
 		return nil
 	}
+	// Reject malformed saga dependency orders before saveNew.  A rejected
+	// submit must not create global/index/branch records or invoke branches.
+	if err := validateSagaForSubmit(t); err != nil {
+		return err
+	}
 	t.Status = dtmcli.StatusSubmitted
 	branches, err := t.saveNew()
 

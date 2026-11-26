@@ -48,7 +48,8 @@ func (s *SagaGrpc) Add(action string, compensate string, payload proto.Message) 
 	return s
 }
 
-// AddBranchOrder specify that branch should be after preBranches. branch should is larger than all the element in preBranches
+// AddBranchOrder specify that branch should be after preBranches.  Reverse
+// numeric edges are accepted when the resulting dependency graph is acyclic.
 func (s *SagaGrpc) AddBranchOrder(branch int, preBranches []int) *SagaGrpc {
 	s.Saga.AddBranchOrder(branch, preBranches)
 	return s

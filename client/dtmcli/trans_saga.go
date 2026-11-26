@@ -37,7 +37,11 @@ func (s *Saga) Add(action string, compensate string, postData interface{}) *Saga
 	return s
 }
 
-// AddBranchOrder specify that branch should be after preBranches. branch should is larger than all the element in preBranches
+// AddBranchOrder specify that branch should be after preBranches.  The older
+// comment required branch to be larger than every preBranch, but the server
+// accepts reverse numeric edges such as branch 0 depending on branch 1 as
+// long as the dependency graph is acyclic.  New code should still use smaller
+// prerequisite indexes for readability.
 func (s *Saga) AddBranchOrder(branch int, preBranches []int) *Saga {
 	s.orders[branch] = preBranches
 	return s

@@ -56,20 +56,21 @@ type branchResult struct {
 func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBranch) error {
 	// when saga tasks is fetched, it always need to process
 	logger.Debugf("status: %s timeout: %t", t.Status, t.isTimeout())
+	n := len(branches)
+	// Saga stores two branch rows per step: compensate at 2k and action at
+	// 2k+1.  Derive the step count from branches so old SQL/boltdb records do
+	// not depend on the non-persistent Steps field.
+	csc, sagaOrderErr := prepareSagaCustomForProcess(t.CustomData, n/2)
+	if sagaOrderErr != nil && (t.Status == dtmcli.StatusSubmitted || t.Status == dtmcli.StatusAborting) {
+		// This is the one legacy-record diversion log.  It deliberately logs
+		// only gid and the safe validation message, never CustomData/payload.
+		logger.Warnf("invalid stored saga orders, gid: %s, error: %s", t.Gid, sagaOrderErr.Error())
+		t.changeStatus(dtmcli.StatusAborting, withRollbackReason(sagaOrderErr.Error()))
+	}
 	if t.Status == dtmcli.StatusSubmitted && t.isTimeout() {
 		t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("Timeout after %d seconds", t.TimeoutToFail)))
 	}
-	n := len(branches)
 
-	csc := cSagaCustom{Orders: map[int][]int{}, cOrders: map[int][]int{}}
-	if t.CustomData != "" {
-		dtmimp.MustUnmarshalString(t.CustomData, &csc)
-		for k, v := range csc.Orders {
-			for _, b := range v {
-				csc.cOrders[b] = append(csc.cOrders[b], k)
-			}
-		}
-	}
 	if csc.Concurrent || t.TimeoutToFail > 0 { // when saga is not normal, update branch sync
 		t.updateBranchSync = true
 	}
@@ -207,9 +208,15 @@ func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBr
 		}
 	}
 	prepareToCompensate := func() {
-		toRun := pickToRunActions()
-		for _, b := range toRun { // flag started
-			branchResults[b].started = true
+		// A fatal order validation error was detected before any branch was
+		// started in this call.  Do not let pickToRunActions mark still-prepared
+		// actions as started/succeed; those rows represent actions with no
+		// known result and must not cause phantom compensation calls.
+		if sagaOrderErr == nil {
+			toRun := pickToRunActions()
+			for _, b := range toRun { // flag started
+				branchResults[b].started = true
+			}
 		}
 		for i := 1; i < len(branchResults); i += 2 {
 			// these branches may have run. so flag them to status succeed, then run the corresponding
@@ -263,6 +270,13 @@ func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBr
 	}
 	if t.Status == dtmcli.StatusAborting && rsCToStart == rsCSucceed {
 		t.changeStatus(dtmcli.StatusFailed)
+	}
+	// Preserve ErrFailure classification for legacy corrupt records.  Cron
+	// treats this as a permanent business failure instead of panicking and
+	// retrying through the internal-error path; ordinary compensation backoff
+	// still has its stored cron index if convergence is not finished.
+	if sagaOrderErr != nil {
+		return sagaOrderErr
 	}
 	return nil
 }
